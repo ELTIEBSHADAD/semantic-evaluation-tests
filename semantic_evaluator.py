@@ -1,12 +1,12 @@
 
 """Semantic hallucination evaluator using an NLI model."""
 
-from sentence_transformers import CrossEncoder 
+import math
+from sentence_transformers import CrossEncoder
 
 
 MODEL_NAME = "cross-encoder/nli-deberta-v3-base"
 
-# The model returns scores in this label order.
 NLI_LABELS = [
     "contradicted",
     "supported",
@@ -15,62 +15,49 @@ NLI_LABELS = [
 
 
 class SemanticEvaluator:
+
     def __init__(self):
         self.model = CrossEncoder(MODEL_NAME)
 
     def evaluate(self, evidence: str, claim: str) -> dict:
+
         if not evidence.strip() or not claim.strip():
             raise ValueError("Evidence and claim cannot be empty.")
 
-        # Evidence is the premise; claim is the hypothesis.
-        scores = self.model.predict([(evidence, claim)])
+        raw_scores = self.model.predict([(evidence, claim)])
+        logits = [float(score) for score in raw_scores[0]]
 
-        predicted_index = int(scores[0].argmax())
+        # Convert model logits into normalized confidence scores.
+        max_logit = max(logits)
+        exp_scores = [
+            math.exp(score - max_logit)
+            for score in logits
+        ]
+
+        total = sum(exp_scores)
+
+        probabilities = [
+            score / total
+            for score in exp_scores
+        ]
+
+        scores = {
+            label: round(probability, 4)
+            for label, probability in zip(
+                NLI_LABELS,
+                probabilities
+            )
+        }
+
+        predicted_index = probabilities.index(max(probabilities))
         verdict = NLI_LABELS[predicted_index]
 
         return {
             "evidence": evidence,
             "claim": claim,
-            "verdict": verdict
+            "verdict": verdict,
+            "confidence": round(
+                probabilities[predicted_index], 4
+            ),
+            "scores": scores
         }
-
-
-if __name__ == "__main__":
-    evaluator = SemanticEvaluator()
-
-    
-if __name__ == "__main__":
-    evaluator = SemanticEvaluator()
-
-    test_cases = [
-        {
-            "evidence": "The company was founded in 2020.",
-            "claim": "The company was established in 2020.",
-            "expected": "supported"
-        },
-        {
-            "evidence": "The company was founded in 2020.",
-            "claim": "The company was founded in 2022.",
-            "expected": "contradicted"
-        },
-        {
-            "evidence": "The company was founded in 2020.",
-            "claim": "The company employs 500 people.",
-            "expected": "not_verifiable"
-        }
-    ]
-
-    for i, test in enumerate(test_cases, start=1):
-        result = evaluator.evaluate(
-            test["evidence"],
-            test["claim"]
-        )
-
-        print(f"\nTest {i}")
-        print("Expected:", test["expected"])
-        print("Predicted:", result["verdict"])
-        print(
-            "Correct:",
-            result["verdict"] == test["expected"]
-        )
-
